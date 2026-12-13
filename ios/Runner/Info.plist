@@ -50,6 +50,11 @@
 	<string>用于录制语音备忘。录音只保存在本机，并通过你自己的局域网同步到你家的 Mac，不会上传到任何服务器。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于在家庭局域网内与你的 Mac Mini 同步语音笔记。</string>
+	<!-- 给笔记添加图片（image_picker）。图片只存在本机与同步目录里，不做识别、不上传。 -->
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>用于从相册挑选图片，附在笔记里一起存档。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>用于直接拍照并附在笔记里。</string>
 	<!-- 锁屏/切后台时继续录音 -->
 	<key>UIBackgroundModes</key>
 	<array>

@@ -5,6 +5,7 @@ import '../providers.dart';
 import '../services/search_service.dart';
 import '../theme.dart';
 import '../widgets/memo_card.dart';
+import '../widgets/page_header.dart';
 import 'memo_detail_page.dart';
 
 /// 全局语义搜索页。
@@ -35,19 +36,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          const PageHeader(title: '搜索'),
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpace.pageInset,
-              AppSpace.md,
-              AppSpace.pageInset,
-              AppSpace.lg,
-            ),
-            child: Text('搜索', style: AppType.pageTitle),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpace.pageInset,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageInset),
             child: TextField(
               controller: _controller,
               onChanged: notifier.onQueryChanged,

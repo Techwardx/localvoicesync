@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
@@ -10,7 +11,9 @@ import '../core/app_paths.dart';
 import '../models/memo.dart';
 import '../providers.dart';
 import '../theme.dart';
+import '../widgets/attachment_mosaic.dart';
 import '../widgets/todo_list.dart';
+import 'attachment_viewer_page.dart';
 import 'memo_edit_page.dart';
 
 /// 记录详情：Markdown 摘要 + 可勾选 TODO + 标签 + 可折叠原始转写。
@@ -28,6 +31,10 @@ class _MemoDetailPageState extends ConsumerState<MemoDetailPage> {
   bool _loading = true;
   bool _transcriptExpanded = false;
 
+  /// 这条笔记的图片。存在同步目录的 `<id>.attachments/` 里，
+  /// 目录内容本身就是清单，不需要数据库字段。
+  List<File> _images = const <File>[];
+
   static final DateFormat _fullFormat = DateFormat('yyyy年M月d日 HH:mm:ss');
 
   @override
@@ -41,9 +48,16 @@ class _MemoDetailPageState extends ConsumerState<MemoDetailPage> {
         .read(servicesProvider)
         .database
         .memoById(widget.memoId);
+    final images = memo == null
+        ? const <File>[]
+        : await ref
+              .read(servicesProvider)
+              .attachments
+              .list(memo.authorDir, memo.id);
     if (!mounted) return;
     setState(() {
       _memo = memo;
+      _images = images;
       _loading = false;
     });
   }
@@ -55,7 +69,9 @@ class _MemoDetailPageState extends ConsumerState<MemoDetailPage> {
     final optimistic = memo.copyWith(
       todos: [
         for (var i = 0; i < memo.todos.length; i++)
-          i == index ? memo.todos[i].copyWith(completed: completed) : memo.todos[i],
+          i == index
+              ? memo.todos[i].copyWith(completed: completed)
+              : memo.todos[i],
       ],
     );
     setState(() => _memo = optimistic);
@@ -70,22 +86,31 @@ class _MemoDetailPageState extends ConsumerState<MemoDetailPage> {
     }
   }
 
+  /// 全屏看图片。
+  void _openViewer(int index) {
+    if (_images.isEmpty) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            AttachmentViewerPage(files: _images, initialIndex: index),
+      ),
+    );
+  }
+
   /// 打开编辑页。只有文本笔记有这个入口。
   Future<void> _openEditor() async {
     final memo = _memo;
     if (memo == null || memo.kind != MemoKind.text) return;
-    final updated = await Navigator.of(context).push<Memo>(
-      MaterialPageRoute(builder: (_) => MemoEditPage(memo: memo)),
-    );
+    final updated = await Navigator.of(
+      context,
+    ).push<Memo>(MaterialPageRoute(builder: (_) => MemoEditPage(memo: memo)));
     if (!mounted) return;
     if (updated != null) {
       setState(() => _memo = updated);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(
-            content: Text('已保存，电脑正在重新提炼（通常几十秒后自动刷新）'),
-          ),
+          const SnackBar(content: Text('已保存，电脑正在重新提炼（通常几十秒后自动刷新）')),
         );
     }
     await _load();
@@ -100,15 +125,15 @@ class _MemoDetailPageState extends ConsumerState<MemoDetailPage> {
         .resubmitEdit(memo);
     if (!mounted) return;
     if (updated == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('重新提交失败，请重试')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('重新提交失败，请重试')));
       return;
     }
     setState(() => _memo = updated);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已重新提交，等电脑提炼')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('已重新提交，等电脑提炼')));
   }
 
   Future<void> _confirmDelete() async {
@@ -177,10 +202,7 @@ class _MemoDetailPageState extends ConsumerState<MemoDetailPage> {
             )
           : memo == null
           ? const Center(
-              child: Text(
-                '这条记录不存在了',
-                style: TextStyle(color: AppTheme.muted),
-              ),
+              child: Text('这条记录不存在了', style: TextStyle(color: AppTheme.muted)),
             )
           : ListView(
               padding: const EdgeInsets.fromLTRB(
@@ -190,6 +212,11 @@ class _MemoDetailPageState extends ConsumerState<MemoDetailPage> {
                 40,
               ),
               children: [
+                // 图片放最上方：翻到这条记录第一眼就能看到它拍的是什么。
+                if (_images.isNotEmpty) ...[
+                  AttachmentMosaic(files: _images, onTap: _openViewer),
+                  const SizedBox(height: AppSpace.lg),
+                ],
                 _MetaRow(memo: memo, format: _fullFormat),
                 const SizedBox(height: AppSpace.xl),
                 if (memo.hasAudio) ...[
@@ -228,7 +255,10 @@ class _MemoDetailPageState extends ConsumerState<MemoDetailPage> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Container(
-                                  margin: const EdgeInsets.only(top: 9, right: AppSpace.md),
+                                  margin: const EdgeInsets.only(
+                                    top: 9,
+                                    right: AppSpace.md,
+                                  ),
                                   width: 5,
                                   height: 5,
                                   decoration: const BoxDecoration(
@@ -289,8 +319,7 @@ class _MemoDetailPageState extends ConsumerState<MemoDetailPage> {
                                 horizontal: 8,
                               ),
                               minimumSize: Size.zero,
-                              tapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
                             child: Text(
                               _transcriptExpanded ? '收起' : '展开',
@@ -392,10 +421,7 @@ class _MetaRow extends StatelessWidget {
         const SizedBox(height: AppSpace.sm),
         Row(
           children: [
-            Text(
-              format.format(memo.createdAt),
-              style: AppTheme.mono,
-            ),
+            Text(format.format(memo.createdAt), style: AppTheme.mono),
             const SizedBox(width: AppSpace.sm),
             Text('·', style: AppTheme.mono),
             const SizedBox(width: AppSpace.sm),
@@ -418,11 +444,7 @@ class _MetaRow extends StatelessWidget {
 /// 阅读分区：一块浅色面板 + 一条标题下细线托住内容，
 /// 让长笔记在视觉上有分段与承托，读起来不糊成一片纯文字。
 class _SectionCard extends StatelessWidget {
-  const _SectionCard({
-    required this.title,
-    required this.child,
-    this.trailing,
-  });
+  const _SectionCard({required this.title, required this.child, this.trailing});
 
   final String title;
   final Widget child;
@@ -572,17 +594,12 @@ class _AudioBarState extends State<_AudioBar> {
                 value: maxMs <= 0 ? 0 : value,
                 max: maxMs <= 0 ? 1 : maxMs,
                 onChanged: (next) {
-                  unawaited(
-                    _player.seek(Duration(milliseconds: next.round())),
-                  );
+                  unawaited(_player.seek(Duration(milliseconds: next.round())));
                 },
               ),
             ),
           ),
-          Text(
-            '${_fmt(_position)} / ${_fmt(_duration)}',
-            style: AppTheme.mono,
-          ),
+          Text('${_fmt(_position)} / ${_fmt(_duration)}', style: AppTheme.mono),
         ],
       ),
     );

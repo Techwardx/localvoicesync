@@ -10,6 +10,7 @@ import '../providers.dart';
 import '../services/audio_recorder_service.dart';
 import '../theme.dart';
 import '../widgets/memo_card.dart';
+import '../widgets/page_header.dart';
 import '../widgets/record_button.dart';
 import '../widgets/status_light.dart';
 import 'memo_detail_page.dart';
@@ -69,9 +70,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     if (content.isEmpty || _savingNote) return;
     setState(() => _savingNote = true);
     ref.read(lastErrorProvider.notifier).clear();
-    final memo = await ref
-        .read(memoListProvider.notifier)
-        .addTextNote(content);
+    final memo = await ref.read(memoListProvider.notifier).addTextNote(content);
     if (!mounted) return;
     setState(() => _savingNote = false);
     if (memo == null) {
@@ -141,34 +140,23 @@ class _HomePageState extends ConsumerState<HomePage> {
     // 只要 Android 上没拿到「所有文件访问」就提示。
     // 这里**不能**用 syncRootNeedsPermission：HyperOS 允许写 Documents/
     // 却不给权限，那个条件永远 false，横幅一次都不显示。
-    final showStorageBanner =
-        !_storageGranted && services.needsAllFilesAccess;
+    final showStorageBanner = !_storageGranted && services.needsAllFilesAccess;
 
     return SafeArea(
       bottom: false,
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpace.pageInset,
-              AppSpace.md,
-              AppSpace.pageInset,
-              AppSpace.sm,
-            ),
-            child: Row(
-              children: [
-                Expanded(child: Text('记录', style: AppType.pageTitle)),
-                const StatusLight(),
-              ],
-            ),
+          // 页头与待办 / 搜索 / 设置共用同一个组件，标题落点完全一致。
+          const PageHeader(
+            title: '记录',
+            trailing: StatusLight(),
+            bottom: AppSpace.sm,
           ),
           // 作者是「谁在记」这一件事，做成 quietly 的文字链接即可，
           // 不再用胶囊 + 副文案占两行。
           // Align 显式钉在左侧，和标题/内容共用同一条左边界。
           Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpace.pageInset,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.pageInset),
             child: Align(
               alignment: Alignment.centerLeft,
               child: _AuthorLine(
@@ -232,7 +220,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                     const SizedBox(height: AppSpace.md),
                     for (final memo in list)
                       Padding(
-                        padding: const EdgeInsets.only(bottom: AppSpace.panelGap),
+                        padding: const EdgeInsets.only(
+                          bottom: AppSpace.panelGap,
+                        ),
                         child: MemoCard(
                           memo: memo,
                           onTap: () => _openDetail(memo),
@@ -251,9 +241,7 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   void _openDetail(Memo memo) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => MemoDetailPage(memoId: memo.id),
-      ),
+      MaterialPageRoute<void>(builder: (_) => MemoDetailPage(memoId: memo.id)),
     );
   }
 }
@@ -555,10 +543,7 @@ class _MemberPicker extends StatelessWidget {
           children: [
             Text('这是谁的记录？', style: AppType.title),
             const SizedBox(height: AppSpace.xs),
-            const Text(
-              '决定文件进入哪个同步目录，家人之间互不干扰',
-              style: AppType.caption,
-            ),
+            const Text('决定文件进入哪个同步目录，家人之间互不干扰', style: AppType.caption),
             const SizedBox(height: AppSpace.lg),
             for (final member in options)
               ListTile(
@@ -574,10 +559,7 @@ class _MemberPicker extends StatelessWidget {
                       : AppTheme.faint,
                 ),
                 title: Text(member.label, style: AppType.body),
-                subtitle: Text(
-                  member.dirName,
-                  style: AppTheme.mono,
-                ),
+                subtitle: Text(member.dirName, style: AppTheme.mono),
                 onTap: () => Navigator.of(context).pop(member),
               ),
           ],
@@ -601,7 +583,10 @@ class _EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl, vertical: 48),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpace.xl,
+        vertical: 48,
+      ),
       child: Column(
         children: [
           Icon(icon, color: AppTheme.faint, size: 30),
@@ -615,11 +600,7 @@ class _EmptyState extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppSpace.sm),
-          Text(
-            detail,
-            textAlign: TextAlign.center,
-            style: AppType.secondary,
-          ),
+          Text(detail, textAlign: TextAlign.center, style: AppType.secondary),
         ],
       ),
     );

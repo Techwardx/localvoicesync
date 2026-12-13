@@ -1,18 +1,31 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path/path.dart' as p;
 
 import '../core/app_config.dart';
+import '../core/app_log.dart';
 import '../models/memo.dart';
 import '../providers.dart';
 import '../theme.dart';
+import '../widgets/attachment_mosaic.dart';
+import 'attachment_viewer_page.dart';
 
-/// 编辑一条**文本**笔记：正文 + 标签。
+/// 编辑一条**文本**笔记：图片 + 正文 + 标签。
 ///
 /// 语音笔记不进来——正文是 Whisper 的转写结果，改它等于伪造转写，
 /// 而且音频本身也没法编辑。详情页只在 `kind == text` 时给入口。
 ///
 /// 保存不是"只改本地"：正文写回 `outbox/<id>.txt`、标签写进
 /// `outbox/<id>.meta.json`，Syncthing 送到 Mac 后自动重跑一次提炼。
+///
+/// 图片是例外：它落在 `outbox/<id>.attachments/`，**选了就立刻写盘**，
+/// 不参与"保存"这一步。理由见 [AttachmentService]——图片不送去提炼，
+/// 也不该因为用户放弃改正文而白丢。
 class MemoEditPage extends ConsumerStatefulWidget {
   const MemoEditPage({super.key, required this.memo});
 
@@ -29,6 +42,10 @@ class _MemoEditPageState extends ConsumerState<MemoEditPage> {
   bool _tagsEdited = false;
   bool _saving = false;
 
+  List<File> _images = const <File>[];
+  bool _imagesLoading = true;
+  bool _imageBusy = false;
+
   @override
   void initState() {
     super.initState();
@@ -36,6 +53,7 @@ class _MemoEditPageState extends ConsumerState<MemoEditPage> {
     _tagInput = TextEditingController();
     _tags = List<String>.from(widget.memo.tags);
     _body.addListener(_onChanged);
+    unawaited(_loadImages());
   }
 
   @override
@@ -47,6 +65,163 @@ class _MemoEditPageState extends ConsumerState<MemoEditPage> {
   }
 
   void _onChanged() => setState(() {});
+
+  // ------------------------------------------------------------- 图片附件
+
+  Future<void> _loadImages() async {
+    final files = await ref
+        .read(servicesProvider)
+        .attachments
+        .list(widget.memo.authorDir, widget.memo.id);
+    if (!mounted) return;
+    setState(() {
+      _images = files;
+      _imagesLoading = false;
+    });
+  }
+
+  /// 选图：相册可多选，相机单张。
+  ///
+  /// 每张图都是**选完立刻落盘**，不挂在"保存"按钮上：图片不参与提炼，
+  /// 用户放弃改正文时也不该把刚拍的图一起丢掉。
+  Future<void> _pickImages() async {
+    if (_imageBusy) return;
+    final remaining = AppConfig.maxImagesPerNote - _images.length;
+    if (remaining <= 0) {
+      _toast('一条笔记最多 ${AppConfig.maxImagesPerNote} 张图片');
+      return;
+    }
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: AppSpace.sm),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined, size: 20),
+              title: Text('从相册选择', style: AppType.body),
+              onTap: () => Navigator.of(context).pop(ImageSource.gallery),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined, size: 20),
+              title: Text('拍照', style: AppType.body),
+              onTap: () => Navigator.of(context).pop(ImageSource.camera),
+            ),
+            const SizedBox(height: AppSpace.sm),
+          ],
+        ),
+      ),
+    );
+    if (source == null || !mounted) return;
+
+    setState(() => _imageBusy = true);
+    try {
+      final picker = ImagePicker();
+      final picked = <XFile>[];
+      if (source == ImageSource.camera) {
+        final shot = await picker.pickImage(source: ImageSource.camera);
+        if (shot != null) picked.add(shot);
+      } else {
+        picked.addAll(await picker.pickMultiImage());
+      }
+      if (picked.isEmpty) return;
+
+      final attachments = ref.read(servicesProvider).attachments;
+      var added = 0;
+      for (final item in picked.take(remaining)) {
+        try {
+          await attachments.add(
+            dirName: widget.memo.authorDir,
+            memoId: widget.memo.id,
+            source: File(item.path),
+          );
+          added += 1;
+        } on Object catch (error) {
+          AppLog.w('edit', '添加图片失败（${item.name}）：$error');
+        }
+      }
+      await _loadImages();
+      if (!mounted) return;
+      if (added > 0) {
+        _toast('已添加 $added 张图片');
+      } else {
+        _toast('图片添加失败，请重试');
+      }
+    } on Object catch (error) {
+      AppLog.w('edit', '打开相册/相机失败：$error');
+      _toast('打不开相册或相机：$error');
+    } finally {
+      if (mounted) setState(() => _imageBusy = false);
+    }
+  }
+
+  /// 删除一张图，并给一次「撤销」——同步目录里没有回收站，
+  /// 误删就是永久丢，必须留一条退路。
+  Future<void> _removeImage(File file) async {
+    final Uint8List bytes;
+    try {
+      bytes = await file.readAsBytes();
+    } on Object catch (error) {
+      _toast('读不到这张图片：$error');
+      return;
+    }
+    final name = p.basename(file.path);
+    try {
+      await ref.read(servicesProvider).attachments.remove(file);
+    } on Object catch (error) {
+      _toast('删除失败：$error');
+      return;
+    }
+    await _loadImages();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('已删除图片'),
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () => unawaited(_restoreImage(name, bytes)),
+          ),
+        ),
+      );
+  }
+
+  Future<void> _restoreImage(String name, Uint8List bytes) async {
+    try {
+      await ref
+          .read(servicesProvider)
+          .attachments
+          .writeBytes(
+            target: File(
+              p.join(
+                ref
+                    .read(servicesProvider)
+                    .attachments
+                    .dirFor(widget.memo.authorDir, widget.memo.id)
+                    .path,
+                name,
+              ),
+            ),
+            bytes: bytes,
+          );
+      await _loadImages();
+    } on Object catch (error) {
+      _toast('撤销失败：$error');
+    }
+  }
+
+  void _openViewer(int index) {
+    if (_images.isEmpty) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            AttachmentViewerPage(files: _images, initialIndex: index),
+      ),
+    );
+  }
 
   bool get _dirty {
     if (_body.text.trim() != widget.memo.rawText.trim()) return true;
@@ -63,9 +238,7 @@ class _MemoEditPageState extends ConsumerState<MemoEditPage> {
       _toast('标签太长（最多 ${AppConfig.maxTagLength} 个字）');
       return;
     }
-    final exists = _tags.any(
-      (tag) => tag.toLowerCase() == text.toLowerCase(),
-    );
+    final exists = _tags.any((tag) => tag.toLowerCase() == text.toLowerCase());
     if (exists) {
       _tagInput.clear();
       return;
@@ -176,8 +349,48 @@ class _MemoEditPageState extends ConsumerState<MemoEditPage> {
             40,
           ),
           children: [
+            Row(
+              children: [
+                const Expanded(child: _SectionLabel('图片')),
+                Text(
+                  '${_images.length}/${AppConfig.maxImagesPerNote}',
+                  style: AppTheme.mono,
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpace.sm),
+            if (_imagesLoading)
+              const SizedBox(
+                height: 64,
+                child: Center(
+                  child: SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              )
+            else ...[
+              if (_images.isNotEmpty) ...[
+                AttachmentMosaic(
+                  files: _images,
+                  onTap: _openViewer,
+                  onRemove: (file) => unawaited(_removeImage(file)),
+                ),
+                const SizedBox(height: AppSpace.sm + 2),
+              ],
+              _AddImageButton(
+                busy: _imageBusy,
+                onTap: _images.length >= AppConfig.maxImagesPerNote
+                    ? null
+                    : () => unawaited(_pickImages()),
+              ),
+            ],
+            const SizedBox(height: AppSpace.xxl),
             _Hint(
-              text: '保存后会同步到电脑重新提炼：摘要、知识点、待办都会按新内容重算，标签以你写的为准。',
+              text:
+                  '保存后会同步到电脑重新提炼：摘要、知识点、待办都会按新内容重算，标签以你写的为准。'
+                  '图片只随笔记存档，不会送去识别，选完就已经存好了。',
             ),
             const SizedBox(height: AppSpace.xxl),
             const _SectionLabel('正文'),
@@ -290,7 +503,9 @@ class _MemoEditPageState extends ConsumerState<MemoEditPage> {
                             InkWell(
                               onTap: () => _addTag(tag),
                               child: Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 3),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 3,
+                                ),
                                 child: Text(
                                   '+ $tag',
                                   style: const TextStyle(
@@ -347,6 +562,58 @@ class _SectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Text(text, style: AppType.section);
+  }
+}
+
+/// 「添加图片」：一条和输入框同宽的面板按钮，不抢正文的注意力。
+class _AddImageButton extends StatelessWidget {
+  const _AddImageButton({required this.onTap, required this.busy});
+
+  final VoidCallback? onTap;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null && !busy;
+    return Material(
+      color: AppTheme.surface,
+      borderRadius: BorderRadius.circular(AppSpace.radiusField),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppSpace.radiusField),
+        onTap: enabled ? onTap : null,
+        child: Container(
+          height: 46,
+          width: double.infinity,
+          decoration: AppTheme.panel(radius: AppSpace.radiusField),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (busy)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                Icon(
+                  Icons.add_photo_alternate_outlined,
+                  size: 18,
+                  color: enabled ? AppTheme.primary : AppTheme.faint,
+                ),
+              const SizedBox(width: AppSpace.sm),
+              Text(
+                busy ? '正在处理图片…' : '添加图片',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: enabled ? AppTheme.primary : AppTheme.faint,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

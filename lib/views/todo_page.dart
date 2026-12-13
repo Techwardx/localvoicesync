@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../models/todo.dart';
 import '../providers.dart';
 import '../theme.dart';
+import '../widgets/page_header.dart';
 import 'memo_detail_page.dart';
 
 /// 独立的待办页面。
@@ -87,106 +88,121 @@ class _TodoPageState extends ConsumerState<TodoPage> {
   @override
   Widget build(BuildContext context) {
     final asyncTodos = ref.watch(todoListProvider);
-    return Scaffold(
-      appBar: AppBar(
-        // 与其它页面左上角大标题统一到 24，不再用主题里的 19。
-        titleTextStyle: AppType.pageTitle,
-        title: const Text('待办'),
-        actions: [
-          IconButton(
-            tooltip: '重新对账（读取别的设备刚同步过来的状态）',
-            onPressed: () => unawaited(
-              ref.read(todoListProvider.notifier).reconcile(),
+    // 不再用 AppBar：它的标题有 16 的默认左内边距、又被 56 的工具栏往下推，
+    // 和记录 / 搜索 / 设置三页的大标题对不上。改用共用的 PageHeader 之后
+    // 四页标题落在同一个坐标上。
+    return SafeArea(
+      bottom: false,
+      child: Column(
+        children: [
+          PageHeader(
+            title: '待办',
+            trailing: IconButton(
+              tooltip: '重新对账（读取别的设备刚同步过来的状态）',
+              onPressed: () =>
+                  unawaited(ref.read(todoListProvider.notifier).reconcile()),
+              icon: const Icon(Icons.sync_outlined, size: 20),
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             ),
-            icon: const Icon(Icons.sync_outlined, size: 20),
+          ),
+          Expanded(
+            child: asyncTodos.when(
+              loading: () => const Center(
+                child: SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+              error: (error, _) => Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    '待办读取失败：$error',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: AppTheme.muted, fontSize: 13),
+                  ),
+                ),
+              ),
+              data: (entries) {
+                final groups = groupTodos(entries);
+                return RefreshIndicator(
+                  onRefresh: () =>
+                      ref.read(todoListProvider.notifier).reconcile(),
+                  child: ListView(
+                    // 内容再少也要能下拉刷新：状态文件是别的设备写的。
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpace.pageInset,
+                      0,
+                      AppSpace.pageInset,
+                      48,
+                    ),
+                    children: [
+                      _Composer(
+                        controller: _composer,
+                        busy: _adding,
+                        onSubmit: () => unawaited(_add()),
+                      ),
+                      const SizedBox(height: AppSpace.xxl),
+                      _SectionHeader(
+                        title: '未完成',
+                        count: groups.pending.length,
+                      ),
+                      const SizedBox(height: AppSpace.sm),
+                      if (groups.pending.isEmpty)
+                        const _EmptyHint(
+                          text: '还没有待办。\n笔记里被提炼出来的事项会自动出现在这里，\n也可以直接在上方手动添加。',
+                        )
+                      else
+                        for (final entry in groups.pending)
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              bottom: AppSpace.panelGap,
+                            ),
+                            child: _TodoTile(
+                              entry: entry,
+                              timeFormat: _shortTime,
+                              onChanged: (value) => unawaited(
+                                ref
+                                    .read(todoListProvider.notifier)
+                                    .toggle(entry, value),
+                              ),
+                              onDelete: () => unawaited(_delete(entry)),
+                              onOpen: () => _openMemo(entry),
+                            ),
+                          ),
+                      const SizedBox(height: AppSpace.xxl),
+                      // 已完成永远排在未完成下面，且默认折叠。
+                      _CompletedSection(
+                        count: groups.completed.length,
+                        expanded: _showCompleted,
+                        onToggle: () =>
+                            setState(() => _showCompleted = !_showCompleted),
+                        children: [
+                          for (final entry in groups.completed)
+                            _TodoTile(
+                              entry: entry,
+                              timeFormat: _shortTime,
+                              onChanged: (value) => unawaited(
+                                ref
+                                    .read(todoListProvider.notifier)
+                                    .toggle(entry, value),
+                              ),
+                              onDelete: () => unawaited(_delete(entry)),
+                              onOpen: () => _openMemo(entry),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
           ),
         ],
-      ),
-      body: asyncTodos.when(
-        loading: () => const Center(
-          child: SizedBox(
-            width: 20,
-            height: 20,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        ),
-        error: (error, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(
-              '待办读取失败：$error',
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: AppTheme.muted, fontSize: 13),
-            ),
-          ),
-        ),
-        data: (entries) {
-          final groups = groupTodos(entries);
-          return RefreshIndicator(
-            onRefresh: () =>
-                ref.read(todoListProvider.notifier).reconcile(),
-            child: ListView(
-              // 内容再少也要能下拉刷新：状态文件是别的设备写的。
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(
-                AppSpace.pageInset,
-                AppSpace.md,
-                AppSpace.pageInset,
-                48,
-              ),
-              children: [
-                _Composer(
-                  controller: _composer,
-                  busy: _adding,
-                  onSubmit: () => unawaited(_add()),
-                ),
-                const SizedBox(height: AppSpace.xxl),
-                _SectionHeader(title: '未完成', count: groups.pending.length),
-                const SizedBox(height: AppSpace.sm),
-                if (groups.pending.isEmpty)
-                  const _EmptyHint(
-                    text: '还没有待办。\n笔记里被提炼出来的事项会自动出现在这里，\n也可以直接在上方手动添加。',
-                  )
-                else
-                  for (final entry in groups.pending)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: AppSpace.panelGap),
-                      child: _TodoTile(
-                        entry: entry,
-                        timeFormat: _shortTime,
-                        onChanged: (value) => unawaited(
-                          ref.read(todoListProvider.notifier).toggle(entry, value),
-                        ),
-                        onDelete: () => unawaited(_delete(entry)),
-                        onOpen: () => _openMemo(entry),
-                      ),
-                    ),
-                const SizedBox(height: AppSpace.xxl),
-                // 已完成永远排在未完成下面，且默认折叠。
-                _CompletedSection(
-                  count: groups.completed.length,
-                  expanded: _showCompleted,
-                  onToggle: () =>
-                      setState(() => _showCompleted = !_showCompleted),
-                  children: [
-                    for (final entry in groups.completed)
-                      _TodoTile(
-                        entry: entry,
-                        timeFormat: _shortTime,
-                        onChanged: (value) => unawaited(
-                          ref
-                              .read(todoListProvider.notifier)
-                              .toggle(entry, value),
-                        ),
-                        onDelete: () => unawaited(_delete(entry)),
-                        onOpen: () => _openMemo(entry),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          );
-        },
       ),
     );
   }
@@ -195,9 +211,7 @@ class _TodoPageState extends ConsumerState<TodoPage> {
     final id = entry.memoId;
     if (id == null) return;
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => MemoDetailPage(memoId: id),
-      ),
+      MaterialPageRoute<void>(builder: (_) => MemoDetailPage(memoId: id)),
     );
     // 详情页里可能也勾过待办，回来重新对一次账。
     if (mounted) {
@@ -313,11 +327,7 @@ class _EmptyHint extends StatelessWidget {
         vertical: AppSpace.xxl,
       ),
       decoration: AppTheme.panel(),
-      child: Text(
-        text,
-        textAlign: TextAlign.center,
-        style: AppType.secondary,
-      ),
+      child: Text(text, textAlign: TextAlign.center, style: AppType.secondary),
     );
   }
 }
@@ -445,9 +455,7 @@ class _TodoTile extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 14.5,
                         height: 1.5,
-                        color: entry.completed
-                            ? AppTheme.faint
-                            : AppTheme.ink,
+                        color: entry.completed ? AppTheme.faint : AppTheme.ink,
                         decoration: entry.completed
                             ? TextDecoration.lineThrough
                             : TextDecoration.none,

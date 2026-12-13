@@ -6,7 +6,7 @@ class AppConfig {
 
   /// 展示用的版本号。必须跟 `pubspec.yaml` 的 `version:` 保持一致，
   /// 否则用户报障时说的版本号跟 APK 里实际跑的对不上。
-  static const String appVersion = '0.1.15';
+  static const String appVersion = '0.1.16';
   static const String bundleId = 'com.localvoicesync.app';
 
   // ---------------------------------------------------------------- 目录布局
@@ -74,6 +74,28 @@ class AppConfig {
   /// 单个标签的最大长度（字符）。Mac 端超长的会直接丢弃。
   static const int maxTagLength = 24;
 
+  // ---------------------------------------------------------------- 笔记图片
+  /// 图片附件的目录后缀：`<memoId>.attachments/`，与正文并排放在 outbox。
+  ///
+  /// 为什么把图片放进同步目录，而不是 App 私有区：
+  /// * 图片和正文一样是「用户写下的内容」，私有区一卸载/换机就没了，
+  ///   而同步目录里的东西 Mac 上永远留着一份；
+  /// * 图片名不需要写进任何 JSON —— 目录内容本身就是清单，换台手机
+  ///   只要文件同步过来就能显示，不存在"数据库里没这个字段"的问题；
+  /// * Mac 端只认 `.m4a/.txt` 后缀和**文件**，目录会被整段跳过，
+  ///   所以图片既不会触发提炼，也不会被当成任务。
+  static const String attachmentDirSuffix = '.attachments';
+
+  /// 单条笔记的图片数量上限。
+  static const int maxImagesPerNote = 12;
+
+  /// 保存前把最长边压到多少像素。手机原图动辄 4000px / 8MB，
+  /// 12 张就是 100MB 的同步流量；1600px 对"看清单据/白板"完全够用。
+  static const int imageMaxSide = 1600;
+
+  /// 压缩后的 JPEG 质量。82 是"字迹清楚"和"体积可控"之间的常规取值。
+  static const int imageJpegQuality = 82;
+
   // ---------------------------------------------------------------- 数据库
   static const int databaseVersion = 2;
   static const String databaseFileName = 'library.db';
@@ -133,6 +155,7 @@ class AppConfig {
   static const Duration amplitudeInterval = Duration(milliseconds: 100);
   static const Duration inboxPollInterval = Duration(seconds: 4);
   static const Duration syncStatusPollInterval = Duration(seconds: 8);
+
   /// Syncthing REST 超时。
   ///
   /// 别设太小：手机上的 TLS 握手偶尔要 1~2 秒，加上 Android 的省电调度，

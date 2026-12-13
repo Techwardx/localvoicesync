@@ -8,6 +8,7 @@ import '../core/app_config.dart';
 import '../core/app_log.dart';
 import '../core/app_paths.dart';
 import '../core/family_member.dart';
+import 'attachment_service.dart';
 import 'audio_recorder_service.dart';
 import 'database_service.dart';
 import 'embedding_isolate.dart';
@@ -35,6 +36,7 @@ class Services {
     required this.search,
     required this.recorder,
     required this.textNotes,
+    required this.attachments,
     required this.memoEdit,
     required this.inbox,
     required this.syncthing,
@@ -51,6 +53,7 @@ class Services {
   final SearchService search;
   final AudioRecorderService recorder;
   final TextNoteService textNotes;
+  final AttachmentService attachments;
   final MemoEditService memoEdit;
   final InboxWatcherService inbox;
   final SyncthingService syncthing;
@@ -96,7 +99,7 @@ class Services {
     AppLog.i(
       'boot',
       '「所有文件访问」${allFiles ? '已授予' : '未授予'}'
-      '${Platform.isAndroid && !allFiles ? '（Syncthing 写的文件将读不到）' : ''}',
+          '${Platform.isAndroid && !allFiles ? '（Syncthing 写的文件将读不到）' : ''}',
     );
 
     final database = DatabaseService(paths);
@@ -114,6 +117,7 @@ class Services {
     final search = SearchService(db: database, engine: engine);
     final recorder = AudioRecorderService(paths: paths, db: database);
     final textNotes = TextNoteService(paths: paths, db: database);
+    final attachments = AttachmentService(paths: paths);
     final memoEdit = MemoEditService(
       paths: paths,
       db: database,
@@ -150,6 +154,7 @@ class Services {
       search: search,
       recorder: recorder,
       textNotes: textNotes,
+      attachments: attachments,
       memoEdit: memoEdit,
       inbox: inbox,
       syncthing: const SyncthingService(),
@@ -230,7 +235,7 @@ class Services {
       AppLog.w(
         'boot',
         '未找到本地向量模型（$error），语义检索将不可用。'
-        '运行 tool/fetch_embedding_model.sh 下载后重新构建即可。',
+            '运行 tool/fetch_embedding_model.sh 下载后重新构建即可。',
       );
       return null;
     }
